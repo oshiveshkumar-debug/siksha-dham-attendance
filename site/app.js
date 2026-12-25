@@ -104,13 +104,20 @@ function setPasswordMode() {
   document.querySelector("#password-label").textContent = firstUse ? "Choose admin password" : "Admin password";
   document.querySelector("#confirm-wrap").hidden = !firstUse;
   document.querySelector("#login-button").textContent = firstUse ? "Save password" : "Continue";
-  document.querySelector("#reset-password").hidden = firstUse;
+  document.querySelector("#reset-password").hidden = false;
+  document.querySelector("#reset-password").textContent = firstUse
+    ? "Forgot an old password? Set a new one"
+    : "Forgot password? Reset on this device";
   document.querySelector("#local-note").hidden = !firstUse;
   passwordInput.autocomplete = firstUse ? "new-password" : "current-password";
 }
 
 function resetPassword() {
-  if (!localStorage.getItem(PASSWORD_KEY)) return;
+  if (!localStorage.getItem(PASSWORD_KEY)) {
+    loginError.textContent = "No password is saved in this browser yet. Enter your new password above.";
+    passwordInput.focus();
+    return;
+  }
   if (!window.confirm("Reset the password for this browser? Attendance records will stay on this device.")) return;
   localStorage.removeItem(PASSWORD_KEY);
   sessionStorage.removeItem(UNLOCK_KEY);

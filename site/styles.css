@@ -109,7 +109,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .rate { color: var(--green); font-weight: 800; }
 .empty { padding: 28px; color: var(--muted); text-align: center; }
 .notice { margin: 12px 0; color: var(--green); font-size: 13px; }
-.whatsapp-float { position: fixed; right: 28px; bottom: 28px; z-index: 30; display: inline-flex; align-items: center; gap: 9px; min-height: 52px; padding: 0 17px; color: #fff; background: #25d366; border: 3px solid #fff; border-radius: 999px; box-shadow: 0 10px 28px #128c7e36; font-size: 13px; font-weight: 800; text-decoration: none; transition: transform .18s ease, box-shadow .18s ease; }
+.whatsapp-float { position: fixed; right: 28px; bottom: 28px; z-index: 30; display: inline-flex; align-items: center; gap: 10px; min-height: 58px; padding: 0 22px; color: #fff; background: #25d366; border: 3px solid #fff; border-radius: 999px; box-shadow: 0 10px 28px #128c7e36; font-size: 16px; font-weight: 800; text-decoration: none; transition: transform .18s ease, box-shadow .18s ease; }
 .whatsapp-float:hover { transform: translateY(-3px); box-shadow: 0 14px 34px #128c7e42; }
 .whatsapp-float svg { width: 25px; height: 25px; fill: currentColor; }
 @media (max-width: 720px) {

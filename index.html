@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f6f8">
   <title>Piyush · Siksha Dham Institute</title>
+  <link rel="icon" href="./static/siksha-dham-banner.png">
   <link rel="stylesheet" href="./site/styles.css">
-  <script src="./site/config.js"></script>
   <script src="./site/app.js" defer></script>
 </head>
 <body>
@@ -27,17 +27,22 @@
         <span class="eyebrow">Attendance portal</span>
         <h1>Every day,<br><em>one clear record.</em></h1>
         <p>Daily attendance and student history, kept together for Siksha Dham Institute.</p>
-        <div class="intro-note"><span class="online-dot"></span> Secure staff access</div>
+        <div class="intro-note"><span class="online-dot"></span> Password lock on this browser</div>
       </div>
       <form id="login-form" class="panel login-panel">
         <div class="panel-icon" aria-hidden="true">SD</div>
         <span class="eyebrow">Admin sign in</span>
-        <h2>Welcome back</h2>
-        <p class="muted">Piyush Sir, sign in to manage attendance.</p>
-        <label for="password">Admin password</label>
+        <h2 id="login-title">Welcome back</h2>
+        <p id="login-subtitle" class="muted">Piyush Sir, sign in to manage attendance.</p>
+        <label id="password-label" for="password">Admin password</label>
         <input id="password" type="password" autocomplete="current-password" required>
-        <button class="primary-button wide" type="submit">Continue <span aria-hidden="true">→</span></button>
+        <div id="confirm-wrap" hidden>
+          <label for="password-confirm">Confirm admin password</label>
+          <input id="password-confirm" type="password" autocomplete="new-password">
+        </div>
+        <button id="login-button" class="primary-button wide" type="submit">Continue <span aria-hidden="true">→</span></button>
         <p id="login-error" class="feedback" role="status" aria-live="polite"></p>
+        <p id="local-note" class="muted local-note" hidden>Attendance is stored only in this browser on this device.</p>
       </form>
     </section>
 
@@ -91,6 +96,7 @@
           <label id="period-label" for="period-value">Month</label>
           <input id="period-value" type="month">
           <button id="load-report" class="primary-button" type="button">View report</button>
+          <button id="backup-button" class="quiet-button" type="button">Download backup</button>
         </div>
         <div id="report-content"></div>
       </section>

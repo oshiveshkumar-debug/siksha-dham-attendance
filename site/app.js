@@ -1,9 +1,14 @@
-const API_BASE = (window.ATTENDANCE_API_BASE || "").replace(/\/+$/, "");
-const TOKEN_KEY = "sikshaDhamSession";
+const STUDENTS = ["Yash", "Shivesh", "Yasir"];
+const DATA_KEY = "sikshaDhamAttendanceV1";
+const PASSWORD_KEY = "sikshaDhamPasswordV1";
+const UNLOCK_KEY = "sikshaDhamUnlocked";
+
 const loginView = document.querySelector("#login-view");
 const appView = document.querySelector("#app-view");
-const loginError = document.querySelector("#login-error");
 const loginForm = document.querySelector("#login-form");
+const loginError = document.querySelector("#login-error");
+const passwordInput = document.querySelector("#password");
+const passwordConfirm = document.querySelector("#password-confirm");
 const dateInput = document.querySelector("#attendance-date");
 const studentRows = document.querySelector("#student-rows");
 const statCards = document.querySelector("#stat-cards");
@@ -15,10 +20,10 @@ const periodValue = document.querySelector("#period-value");
 const periodLabel = document.querySelector("#period-label");
 const reportContent = document.querySelector("#report-content");
 
-function localDate(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+function localDate(value = new Date()) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
 }
 
@@ -32,212 +37,295 @@ function escapeHtml(value) {
   })[character]);
 }
 
-async function request(path, { method = "GET", body, authenticated = true } = {}) {
-  if (!API_BASE) throw new Error("Attendance server address is not configured.");
-  const headers = {};
-  const token = sessionStorage.getItem(TOKEN_KEY);
-  if (authenticated && token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  let response;
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new Error("Attendance server is not connected yet. Please try again later.");
+function readData() {
+  const saved = localStorage.getItem(DATA_KEY);
+  if (!saved) return { records: {} };
+  const data = JSON.parse(saved);
+  if (!data || typeof data.records !== "object" || Array.isArray(data.records)) {
+    throw new Error("Attendance data is damaged. Downloaded backups may help restore it.");
   }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401 && authenticated) {
-      sessionStorage.removeItem(TOKEN_KEY);
-      showLogin("Session expired. Please sign in again.");
-    }
-    throw new Error(result.error || "Request could not be completed.");
+  return data;
+}
+
+function statusFor(record, student) {
+  const status = record?.[student];
+  return status === "present" || status === "absent" ? status : null;
+}
+
+function saveData(data) {
+  localStorage.setItem(DATA_KEY, JSON.stringify(data));
+}
+
+function base64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+
+async function passwordHash(password, salt) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const derived = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 180000, hash: "SHA-256" },
+    key,
+    256,
+  );
+  return base64(derived);
+}
+
+function equalHash(left, right) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
   }
-  return result;
+  return difference === 0;
 }
 
 function showLogin(message = "") {
-  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(UNLOCK_KEY);
   appView.hidden = true;
   loginView.hidden = false;
   loginError.textContent = message;
-  document.querySelector("#password").value = "";
+  passwordInput.value = "";
+  passwordConfirm.value = "";
+  setPasswordMode();
+}
+
+function setPasswordMode() {
+  const firstUse = !localStorage.getItem(PASSWORD_KEY);
+  document.querySelector("#login-title").textContent = firstUse ? "Create admin password" : "Welcome back";
+  document.querySelector("#login-subtitle").textContent = firstUse
+    ? "Choose a password for this browser. Attendance stays on this device."
+    : "Piyush Sir, sign in to manage attendance.";
+  document.querySelector("#password-label").textContent = firstUse ? "Choose admin password" : "Admin password";
+  document.querySelector("#confirm-wrap").hidden = !firstUse;
+  document.querySelector("#login-button").textContent = firstUse ? "Save password" : "Continue";
+  document.querySelector("#local-note").hidden = !firstUse;
+  passwordInput.autocomplete = firstUse ? "new-password" : "current-password";
 }
 
 function showApp() {
   loginView.hidden = true;
   appView.hidden = false;
+  setActiveView("daily");
 }
 
 function setActiveView(view) {
-  const isHistory = view === "history";
-  dailyView.hidden = isHistory;
-  historyView.hidden = !isHistory;
+  const history = view === "history";
+  dailyView.hidden = history;
+  historyView.hidden = !history;
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.view === view);
   });
-  document.querySelector("#page-title").textContent = isHistory ? "Previous attendance" : "Daily attendance";
-  document.querySelector("#page-subtitle").textContent = isHistory
+  document.querySelector("#page-title").textContent = history ? "Previous attendance" : "Daily attendance";
+  document.querySelector("#page-subtitle").textContent = history
     ? "Monthly and yearly student attendance history."
     : "Mark attendance for your students.";
-  if (isHistory) loadReport();
+  if (history) renderReport();
 }
 
-function renderStats(students) {
-  const present = students.filter((student) => student.status === "present").length;
-  const absent = students.filter((student) => student.status === "absent").length;
-  const unmarked = students.length - present - absent;
-  const values = [
+function renderStats(states) {
+  const present = Object.values(states).filter((status) => status === "present").length;
+  const absent = Object.values(states).filter((status) => status === "absent").length;
+  const unmarked = STUDENTS.length - present - absent;
+  statCards.innerHTML = [
     ["Present", present],
     ["Absent", absent],
     ["Not marked", unmarked],
-  ];
-  statCards.innerHTML = values.map(([label, count]) => `
-    <article class="panel stat-card"><span>${label}</span><strong>${count}</strong></article>
+  ].map(([label, amount]) => `
+    <article class="panel stat-card"><span>${label}</span><strong>${amount}</strong></article>
   `).join("");
 }
 
-function renderStudents(students) {
-  document.querySelector("#student-count").textContent = `${students.length} students`;
-  studentRows.innerHTML = students.map((student) => {
-    const status = student.status || "unset";
-    const label = student.status ? student.status[0].toUpperCase() + student.status.slice(1) : "Not marked";
-    const selectedPresent = student.status === "present" ? " selected" : "";
-    const selectedAbsent = student.status === "absent" ? " selected" : "";
-    const name = escapeHtml(student.name);
+function loadAttendance() {
+  let data;
+  try {
+    data = readData();
+  } catch (error) {
+    saveFeedback.textContent = error.message;
+    return;
+  }
+  const states = data.records[dateInput.value] || {};
+  studentRows.innerHTML = STUDENTS.map((name) => {
+    const status = statusFor(states, name);
+    const label = status ? status[0].toUpperCase() + status.slice(1) : "Not marked";
     return `<tr>
-      <td><div class="student-cell"><span class="avatar">${escapeHtml(student.name[0])}</span><span class="student-name">${name}</span></div></td>
-      <td><span class="badge ${status}">${label}</span></td>
+      <td><div class="student-cell"><span class="avatar">${name[0]}</span><span class="student-name">${name}</span></div></td>
+      <td><span class="badge ${status || "unset"}">${label}</span></td>
       <td><div class="mark-actions">
-        <button class="mark-button present${selectedPresent}" type="button" data-student="${name}" data-status="present">Present</button>
-        <button class="mark-button absent${selectedAbsent}" type="button" data-student="${name}" data-status="absent">Absent</button>
+        <button class="mark-button present${status === "present" ? " selected" : ""}" type="button" data-student="${name}" data-status="present">Present</button>
+        <button class="mark-button absent${status === "absent" ? " selected" : ""}" type="button" data-student="${name}" data-status="absent">Absent</button>
       </div></td>
     </tr>`;
   }).join("");
-  renderStats(students);
+  document.querySelector("#student-count").textContent = `${STUDENTS.length} students`;
+  renderStats(states);
+  saveFeedback.textContent = "Saved on this device";
 }
 
-async function loadAttendance() {
-  const selectedDate = dateInput.value || localDate();
-  saveFeedback.textContent = "Loading attendance…";
+function markAttendance(student, status) {
   try {
-    const data = await request(`/api/attendance?date=${encodeURIComponent(selectedDate)}`);
-    renderStudents(data.students);
-    saveFeedback.textContent = "";
+    const data = readData();
+    data.records[dateInput.value] ||= {};
+    data.records[dateInput.value][student] = status;
+    saveData(data);
+    loadAttendance();
   } catch (error) {
-    saveFeedback.textContent = error.message;
+    saveFeedback.textContent = error.message || "Could not save attendance in this browser.";
   }
 }
 
-async function markAttendance(student, status) {
-  saveFeedback.textContent = "Saving…";
-  try {
-    await request("/api/attendance", {
-      method: "POST",
-      body: { date: dateInput.value || localDate(), student, status },
-    });
-    saveFeedback.textContent = "Attendance saved.";
-    await loadAttendance();
-    saveFeedback.textContent = "Attendance saved.";
-  } catch (error) {
-    saveFeedback.textContent = error.message;
-  }
-}
-
-function renderStudentSummary(totals) {
+function studentSummary(totals) {
   return `<section class="panel report-block">
-    <div class="report-heading"><h2>Student summary</h2><span class="muted">Attendance rate from marked days</span></div>
+    <div class="report-heading"><h2>Student summary</h2><span class="muted">Rate from marked days</span></div>
     <div class="table-wrap"><table><thead><tr><th>Student</th><th>Present</th><th>Absent</th><th>Rate</th></tr></thead>
-      <tbody>${Object.entries(totals).map(([name, count]) => {
-        const marked = count.present + count.absent;
-        const rate = marked ? `${Math.round((count.present / marked) * 100)}%` : "—";
-        return `<tr><td><div class="student-cell"><span class="avatar">${escapeHtml(name[0])}</span><span class="student-name">${escapeHtml(name)}</span></div></td>
-          <td>${count.present}</td><td>${count.absent}</td><td class="rate">${rate}</td></tr>`;
+      <tbody>${STUDENTS.map((name) => {
+        const present = totals[name].present;
+        const absent = totals[name].absent;
+        const marked = present + absent;
+        const rate = marked ? `${Math.round((present / marked) * 100)}%` : "—";
+        return `<tr><td><div class="student-cell"><span class="avatar">${name[0]}</span><span class="student-name">${name}</span></div></td>
+          <td>${present}</td><td>${absent}</td><td class="rate">${rate}</td></tr>`;
       }).join("")}</tbody>
     </table></div>
   </section>`;
 }
 
-function renderMonthlyReport(data) {
-  const days = data.days.length
-    ? data.days.map((day) => `<tr><td>${escapeHtml(day.date)}</td>${Object.values(day.students).map((status) => {
+function emptyTotals() {
+  return Object.fromEntries(STUDENTS.map((name) => [name, { present: 0, absent: 0 }]));
+}
+
+function renderMonthlyReport(month) {
+  const data = readData();
+  const dates = Object.keys(data.records)
+    .filter((date) => date.startsWith(`${month}-`))
+    .sort((left, right) => right.localeCompare(left));
+  const totals = emptyTotals();
+  for (const date of dates) {
+    for (const name of STUDENTS) {
+      const status = statusFor(data.records[date], name);
+      if (status === "present" || status === "absent") totals[name][status] += 1;
+    }
+  }
+  const present = Object.values(totals).reduce((sum, item) => sum + item.present, 0);
+  const absent = Object.values(totals).reduce((sum, item) => sum + item.absent, 0);
+  const dailyRows = dates.length
+    ? dates.map((date) => `<tr><td>${escapeHtml(date)}</td>${STUDENTS.map((name) => {
+      const status = statusFor(data.records[date], name);
       const label = status ? status[0].toUpperCase() + status.slice(1) : "—";
       return `<td><span class="badge ${status || "unset"}">${label}</span></td>`;
     }).join("")}</tr>`).join("")
     : '<tr><td class="empty" colspan="4">No attendance recorded for this month.</td></tr>';
-  return `<div class="stat-grid">
-      <article class="panel stat-card"><span>Days with attendance</span><strong>${data.days_with_attendance}</strong></article>
-      <article class="panel stat-card"><span>Present marks</span><strong>${Object.values(data.totals).reduce((sum, item) => sum + item.present, 0)}</strong></article>
-      <article class="panel stat-card"><span>Absent marks</span><strong>${Object.values(data.totals).reduce((sum, item) => sum + item.absent, 0)}</strong></article>
+  reportContent.innerHTML = `<div class="stat-grid">
+      <article class="panel stat-card"><span>Days with attendance</span><strong>${dates.length}</strong></article>
+      <article class="panel stat-card"><span>Present marks</span><strong>${present}</strong></article>
+      <article class="panel stat-card"><span>Absent marks</span><strong>${absent}</strong></article>
     </div>
-    ${renderStudentSummary(data.totals)}
-    <section class="panel report-block">
-      <div class="report-heading"><h2>Attendance by day</h2><span class="muted">${data.days.length} days</span></div>
-      <div class="table-wrap"><table><thead><tr><th>Date</th>${Object.keys(data.totals).map((name) => `<th>${escapeHtml(name)}</th>`).join("")}</tr></thead>
-        <tbody>${days}</tbody></table></div>
+    ${studentSummary(totals)}
+    <section class="panel report-block"><div class="report-heading"><h2>Attendance by day</h2><span class="muted">${dates.length} days</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Date</th>${STUDENTS.map((name) => `<th>${name}</th>`).join("")}</tr></thead>
+      <tbody>${dailyRows}</tbody></table></div>
     </section>`;
 }
 
-function renderYearlyReport(data) {
-  const monthRows = data.months.map((month) => `<tr><td>${escapeHtml(month.month)}</td>
-    ${Object.values(month.students).map((count) => `<td>${count.present} P · ${count.absent} A</td>`).join("")}
-    <td>${month.present + month.absent}</td></tr>`).join("");
-  return `<div class="stat-grid">
-      <article class="panel stat-card"><span>Days with attendance</span><strong>${data.days_with_attendance}</strong></article>
-      <article class="panel stat-card"><span>Present marks</span><strong>${Object.values(data.totals).reduce((sum, item) => sum + item.present, 0)}</strong></article>
-      <article class="panel stat-card"><span>Absent marks</span><strong>${Object.values(data.totals).reduce((sum, item) => sum + item.absent, 0)}</strong></article>
+function renderYearlyReport(year) {
+  const data = readData();
+  const dates = Object.keys(data.records).filter((date) => date.startsWith(`${year}-`));
+  const totals = emptyTotals();
+  const months = Array.from({ length: 12 }, (_, index) => ({
+    label: new Date(Number(year), index, 1).toLocaleString("en", { month: "long" }),
+    students: emptyTotals(),
+  }));
+  for (const date of dates) {
+    const monthIndex = Number(date.slice(5, 7)) - 1;
+    for (const name of STUDENTS) {
+      const status = statusFor(data.records[date], name);
+      if (status === "present" || status === "absent") {
+        totals[name][status] += 1;
+        months[monthIndex].students[name][status] += 1;
+      }
+    }
+  }
+  const present = Object.values(totals).reduce((sum, item) => sum + item.present, 0);
+  const absent = Object.values(totals).reduce((sum, item) => sum + item.absent, 0);
+  const monthRows = months.map((month) => {
+    const monthPresent = Object.values(month.students).reduce((sum, item) => sum + item.present, 0);
+    const monthAbsent = Object.values(month.students).reduce((sum, item) => sum + item.absent, 0);
+    return `<tr><td>${month.label}</td>${STUDENTS.map((name) => {
+      const counts = month.students[name];
+      return `<td>${counts.present} P · ${counts.absent} A</td>`;
+    }).join("")}<td>${monthPresent + monthAbsent}</td></tr>`;
+  }).join("");
+  reportContent.innerHTML = `<div class="stat-grid">
+      <article class="panel stat-card"><span>Days with attendance</span><strong>${dates.length}</strong></article>
+      <article class="panel stat-card"><span>Present marks</span><strong>${present}</strong></article>
+      <article class="panel stat-card"><span>Absent marks</span><strong>${absent}</strong></article>
     </div>
-    ${renderStudentSummary(data.totals)}
-    <section class="panel report-block">
-      <div class="report-heading"><h2>Month-by-month</h2><span class="muted">${escapeHtml(data.value)}</span></div>
-      <div class="table-wrap"><table><thead><tr><th>Month</th><th>Yash</th><th>Shivesh</th><th>Yasir</th><th>Total marks</th></tr></thead>
-        <tbody>${monthRows}</tbody></table></div>
+    ${studentSummary(totals)}
+    <section class="panel report-block"><div class="report-heading"><h2>Month-by-month</h2><span class="muted">${year}</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Month</th><th>Yash (P/A)</th><th>Shivesh (P/A)</th><th>Yasir (P/A)</th><th>Total</th></tr></thead>
+      <tbody>${monthRows}</tbody></table></div>
     </section>`;
 }
 
-async function loadReport() {
-  const period = reportPeriod.value;
-  const value = periodValue.value;
-  if (!value) return;
-  const query = new URLSearchParams({ period });
-  query.set(period === "month" ? "month" : "year", value);
-  reportContent.innerHTML = '<div class="panel empty">Loading report…</div>';
+function renderReport() {
   try {
-    const data = await request(`/api/reports?${query.toString()}`);
-    reportContent.innerHTML = period === "month" ? renderMonthlyReport(data) : renderYearlyReport(data);
+    if (reportPeriod.value === "month") renderMonthlyReport(periodValue.value);
+    else renderYearlyReport(periodValue.value);
   } catch (error) {
     reportContent.innerHTML = `<div class="panel empty">${escapeHtml(error.message)}</div>`;
   }
 }
 
-loginForm.addEventListener("submit", async (event) => {
+function downloadBackup() {
+  try {
+    const blob = new Blob([JSON.stringify(readData(), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `siksha-dham-attendance-${localDate()}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    reportContent.innerHTML = `<div class="panel empty">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function handleLogin(event) {
   event.preventDefault();
   loginError.textContent = "";
-  const button = loginForm.querySelector("button");
-  button.disabled = true;
+  const password = passwordInput.value;
+  const saved = localStorage.getItem(PASSWORD_KEY);
   try {
-    const result = await request("/api/login", {
-      method: "POST",
-      body: { password: document.querySelector("#password").value },
-      authenticated: false,
-    });
-    sessionStorage.setItem(TOKEN_KEY, result.token);
+    if (!saved) {
+      if (password.length < 8) throw new Error("Choose a password with at least 8 characters.");
+      if (password !== passwordConfirm.value) throw new Error("Passwords do not match.");
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const record = { salt: base64(salt), hash: await passwordHash(password, salt) };
+      localStorage.setItem(PASSWORD_KEY, JSON.stringify(record));
+    } else {
+      const record = JSON.parse(saved);
+      const salt = Uint8Array.from(atob(record.salt), (character) => character.charCodeAt(0));
+      const enteredHash = await passwordHash(password, salt);
+      if (!equalHash(enteredHash, record.hash)) throw new Error("Incorrect admin password.");
+    }
+    sessionStorage.setItem(UNLOCK_KEY, "yes");
     showApp();
-    await loadAttendance();
+    loadAttendance();
   } catch (error) {
-    loginError.textContent = error.message;
-  } finally {
-    button.disabled = false;
+    loginError.textContent = error.message || "Could not save this browser's password.";
   }
-});
+}
 
+loginForm.addEventListener("submit", handleLogin);
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => setActiveView(tab.dataset.view));
 });
-
+document.querySelector("#logout-button").addEventListener("click", () => showLogin());
 dateInput.value = localDate();
 dateInput.addEventListener("change", loadAttendance);
 studentRows.addEventListener("click", (event) => {
@@ -247,24 +335,17 @@ studentRows.addEventListener("click", (event) => {
 reportPeriod.addEventListener("change", () => {
   const isMonth = reportPeriod.value === "month";
   periodValue.type = isMonth ? "month" : "number";
-  periodLabel.textContent = isMonth ? "Month" : "Year";
   periodValue.min = isMonth ? "" : "2000";
   periodValue.max = isMonth ? "" : "9998";
+  periodLabel.textContent = isMonth ? "Month" : "Year";
   periodValue.value = isMonth ? localDate().slice(0, 7) : String(new Date().getFullYear());
 });
 periodValue.value = localDate().slice(0, 7);
-document.querySelector("#load-report").addEventListener("click", loadReport);
-document.querySelector("#logout-button").addEventListener("click", async () => {
-  let message = "";
-  try {
-    await request("/api/logout", { method: "POST" });
-  } catch (error) {
-    message = `Signed out on this device. ${error.message}`;
-  }
-  showLogin(message);
-});
+document.querySelector("#load-report").addEventListener("click", renderReport);
+document.querySelector("#backup-button").addEventListener("click", downloadBackup);
 
-if (sessionStorage.getItem(TOKEN_KEY)) {
+setPasswordMode();
+if (sessionStorage.getItem(UNLOCK_KEY) === "yes" && localStorage.getItem(PASSWORD_KEY)) {
   showApp();
   loadAttendance();
 }

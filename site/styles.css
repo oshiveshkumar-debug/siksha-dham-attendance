@@ -4,7 +4,7 @@
   --muted: #788294;
   --blue: #3858d6;
   --line: #e6e9ef;
-  --paper: #f5f6f8;
+  --paper: #f5f3ee;
   --green: #15744c;
   --red: #a5414b;
 }
@@ -14,7 +14,7 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--paper);
+  background: var(--paper) url("../static/siksha-dham-background.svg") center / cover fixed no-repeat;
   color: var(--ink);
   font-family: "DM Sans", sans-serif;
 }
@@ -26,7 +26,8 @@ button { cursor: pointer; }
   gap: 20px;
   min-height: 94px;
   padding: 14px max(24px, calc((100% - 1120px) / 2));
-  background: #fff;
+  background: #ffffffeb;
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
 }
 .brand { display: flex; align-items: center; gap: 14px; }
@@ -44,7 +45,7 @@ h1, h2, p { margin-top: 0; }
 .intro > p { max-width: 390px; color: var(--muted); line-height: 1.7; }
 .intro-note, .teacher-pill { display: inline-flex; align-items: center; gap: 8px; color: #53617a; font-size: 13px; font-weight: 700; }
 .online-dot { width: 8px; height: 8px; border-radius: 50%; background: #3ba876; box-shadow: 0 0 0 4px #3ba87620; }
-.panel { background: #fff; border: 1px solid var(--line); border-radius: 17px; box-shadow: 0 10px 32px #26375a0a; }
+.panel { background: #ffffffed; border: 1px solid #ffffffd9; border-radius: 17px; box-shadow: 0 10px 32px #26375a12; backdrop-filter: blur(14px); }
 .login-panel { padding: 34px; }
 .panel-icon { display: grid; width: 42px; height: 42px; margin-bottom: 23px; place-items: center; border-radius: 13px; background: #edf1ff; color: var(--blue); font: 800 14px Manrope, sans-serif; }
 .login-panel h2 { margin: 8px 0; font: 800 26px Manrope, sans-serif; letter-spacing: -.7px; }

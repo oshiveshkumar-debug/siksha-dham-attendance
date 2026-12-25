@@ -1,4 +1,4 @@
-# Piyush · Siksha Dham Institute — Online Attendance
+# Siksha Dham · Attendance Studio
 
 A no-server attendance register for Yash, Shivesh, and Yasir, with daily
 marking, monthly/yearly summaries, and a downloadable JSON backup. The
@@ -8,7 +8,7 @@ institute banner and address (**Shiv Mandir, Majhuaan**) are included.
 
 The GitHub Pages site is:
 
-<https://oshiveshkumar-debug.github.io/siksha-dham-attendance/>
+<https://piyushcoaching.github.io/siksha-dham-attendance/>
 
 On first use, create an admin password in the browser. The password verifier
 and attendance records are saved in that browser's local storage. The password

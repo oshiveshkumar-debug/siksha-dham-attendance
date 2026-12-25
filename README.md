@@ -3,7 +3,8 @@
 A small web-based attendance register for Piyush Sir. It starts with Yash,
 Shivesh, and Yasir; attendance is saved by date in a local SQLite database.
 The supplied institute image is shown in the site banner, with the address
-**Shiv Mandir, Majhuaan**.
+**Shiv Mandir, Majhuaan**. Previous records can be reviewed in monthly and
+yearly student-wise reports.
 
 ## Run it
 
@@ -49,8 +50,12 @@ After reload, open `https://YOUR_USERNAME.pythonanywhere.com`. Keep a backup of
 
 1. Sign in with the admin password.
 2. Choose the attendance date.
-3. Set each student's status to Present or Absent and press Save.
+3. Tap Present or Absent for each student; the change is saved immediately.
 4. Use Logout when finished.
+
+Use **Previous attendance** to review daily records for a selected month or
+student totals and month-by-month counts for a selected year. Earlier records
+remain in SQLite when attendance is updated for a different date.
 
 ## Run tests
 

@@ -99,6 +99,9 @@ def page(title, content):
     .toolbar {{ display:flex; gap:10px; align-items:end; flex-wrap:wrap; }}
     .toolbar label {{ margin:0 0 7px; }}
     .toolbar input {{ width:190px; }}
+    .page-nav {{ display:flex; gap:10px; margin:0 0 20px; }}
+    .page-nav a {{ text-decoration:none; color:#53617a; background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; font-weight:700; font-size:13px; }}
+    .page-nav a.active {{ color:#fff; background:var(--blue); border-color:var(--blue); }}
     .stats {{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; margin:22px 0; }}
     .stat {{ padding:19px 21px; }}
     .stat span {{ display:block; color:var(--muted); font-size:13px; }}
@@ -126,6 +129,10 @@ def page(title, content):
     .mark-absent {{ background:#fff0f1; color:#a5414b; }}
     .mark-absent:hover {{ background:#ffe0e3; }}
     .mark-button.is-current {{ box-shadow:inset 0 0 0 2px currentColor; }}
+    .report-summary {{ margin-top:22px; }}
+    .report-table {{ margin-top:22px; }}
+    .rate {{ color:#16734c; font-weight:800; }}
+    .history-empty {{ text-align:center; color:var(--muted); padding:28px; }}
     .logout {{ color:#566176; background:#f0f2f6; }}
     .logout:hover {{ background:#e4e8f0; }}
     .help {{ color:var(--muted); font-size:12px; line-height:1.6; margin-top:14px; }}
@@ -223,6 +230,7 @@ def dashboard(selected_date, csrf_token, notice=""):
           <div class="headrow"><div><div class="eyebrow">Attendance management</div>
             <h1>Daily attendance</h1><p class="sub">Students ki rozana attendance yahan mark karein.</p>
           </div><span class="teacher">Class teacher · Piyush Sir</span></div>
+          <nav class="page-nav"><a class="active" href="/">Mark attendance</a><a href="/reports">Previous attendance</a></nav>
           <div class="toolbar"><form method="get" action="/" class="toolbar">
             <div><label for="date">Attendance date</label><input id="date" name="date" type="date" value="{html.escape(selected_date)}" required></div>
             <button type="submit">View date</button>
@@ -242,6 +250,177 @@ def dashboard(selected_date, csrf_token, notice=""):
           </section>
         </main>""",
     )
+
+
+def valid_month(value):
+    try:
+        return datetime.strptime(value, "%Y-%m").strftime("%Y-%m") == value
+    except (TypeError, ValueError):
+        return False
+
+
+def valid_year(value):
+    return value.isdigit() and len(value) == 4 and 2000 <= int(value) <= 9998
+
+
+def reports_page(period, value, csrf_token):
+    if period == "month":
+        start = datetime.strptime(value, "%Y-%m").date()
+        if start.month == 12:
+            end = date(start.year + 1, 1, 1)
+        else:
+            end = date(start.year, start.month + 1, 1)
+        with sqlite3.connect(DB_PATH) as db:
+            records = db.execute(
+                """SELECT attendance_date, student, status FROM attendance
+                   WHERE attendance_date >= ? AND attendance_date < ?
+                   ORDER BY attendance_date DESC, student""",
+                (start.isoformat(), end.isoformat()),
+            ).fetchall()
+        totals = {student: {"present": 0, "absent": 0} for student in STUDENTS}
+        by_date = {}
+        for attendance_date, student, status in records:
+            totals[student][status] += 1
+            by_date.setdefault(attendance_date, {})[student] = status
+        present_total = sum(item["present"] for item in totals.values())
+        absent_total = sum(item["absent"] for item in totals.values())
+        summary_rows = []
+        for student in STUDENTS:
+            present = totals[student]["present"]
+            absent = totals[student]["absent"]
+            marked = present + absent
+            rate = f"{present / marked:.0%}" if marked else "—"
+            summary_rows.append(
+                f"""<tr><td class="name">{html.escape(student)}</td>
+                <td>{present}</td><td>{absent}</td><td class="rate">{rate}</td></tr>"""
+            )
+        day_rows = []
+        for attendance_date, day_statuses in by_date.items():
+            cells = []
+            for student in STUDENTS:
+                status = day_statuses.get(student)
+                label = {"present": "Present", "absent": "Absent"}.get(status, "—")
+                badge = status or "unset"
+                cells.append(f'<td><span class="badge {badge}">{label}</span></td>')
+            formatted_date = date.fromisoformat(attendance_date).strftime("%d %b %Y")
+            day_rows.append(
+                f'<tr><td>{formatted_date}</td>{"".join(cells)}</tr>'
+            )
+        if not day_rows:
+            day_rows.append('<tr><td class="history-empty" colspan="4">No attendance recorded for this month.</td></tr>')
+        month_label = start.strftime("%B %Y")
+        selected_month = html.escape(value)
+        selected_year = html.escape(value[:4])
+        nav_month = f"/reports?period=month&month={selected_month}"
+        nav_year = f"/reports?period=year&year={selected_year}"
+        content = f"""<main class="wrap">
+          <div class="headrow"><div><div class="eyebrow">Attendance history</div>
+            <h1>Monthly report</h1><p class="sub">Student-wise monthly attendance aur daily record.</p>
+          </div><span class="teacher">Class teacher · Piyush Sir</span></div>
+          <nav class="page-nav"><a href="/">Mark attendance</a><a class="active" href="/reports">Previous attendance</a></nav>
+          <div class="page-nav"><a class="active" href="{nav_month}">Monthly</a><a href="{nav_year}">Yearly</a></div>
+          <form method="get" action="/reports" class="toolbar">
+            <input type="hidden" name="period" value="month">
+            <div><label for="month">Select month</label><input id="month" name="month" type="month" value="{selected_month}" required></div>
+            <button type="submit">View month</button>
+          </form>
+          <section class="stats report-summary">
+            <div class="card stat"><span>Days with attendance</span><strong>{len(by_date)}</strong></div>
+            <div class="card stat"><span>Present marks</span><strong>{present_total}</strong></div>
+            <div class="card stat"><span>Absent marks</span><strong>{absent_total}</strong></div>
+          </section>
+          <section class="card table-card report-table">
+            <div class="table-title"><h2>Student summary · {month_label}</h2><span class="sub">Rate from marked days</span></div>
+            <table><thead><tr><th>Student</th><th>Present</th><th>Absent</th><th>Attendance rate</th></tr></thead>
+            <tbody>{''.join(summary_rows)}</tbody></table>
+          </section>
+          <section class="card table-card report-table">
+            <div class="table-title"><h2>Attendance by day</h2><span class="sub">{len(by_date)} days</span></div>
+            <table><thead><tr><th>Date</th>{''.join(f'<th>{html.escape(student)}</th>' for student in STUDENTS)}</tr></thead>
+            <tbody>{''.join(day_rows)}</tbody></table>
+          </section>
+        </main>"""
+        return page("Monthly report", content)
+
+    start = date(int(value), 1, 1)
+    end = date(int(value) + 1, 1, 1)
+    with sqlite3.connect(DB_PATH) as db:
+        records = db.execute(
+            """SELECT attendance_date, student, status FROM attendance
+               WHERE attendance_date >= ? AND attendance_date < ?
+               ORDER BY attendance_date""",
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+    totals = {student: {"present": 0, "absent": 0} for student in STUDENTS}
+    monthly_totals = {
+        month: {student: {"present": 0, "absent": 0} for student in STUDENTS}
+        for month in range(1, 13)
+    }
+    recorded_days = set()
+    for attendance_date, student, status in records:
+        month = date.fromisoformat(attendance_date).month
+        totals[student][status] += 1
+        monthly_totals[month][student][status] += 1
+        recorded_days.add(attendance_date)
+    present_total = sum(item["present"] for item in totals.values())
+    absent_total = sum(item["absent"] for item in totals.values())
+    summary_rows = []
+    for student in STUDENTS:
+        present = totals[student]["present"]
+        absent = totals[student]["absent"]
+        marked = present + absent
+        rate = f"{present / marked:.0%}" if marked else "—"
+        summary_rows.append(
+            f"""<tr><td class="name">{html.escape(student)}</td>
+            <td>{present}</td><td>{absent}</td><td class="rate">{rate}</td></tr>"""
+        )
+    month_rows = []
+    for month in range(1, 13):
+        month_label = date(start.year, month, 1).strftime("%B")
+        student_cells = []
+        month_present = month_absent = 0
+        for student in STUDENTS:
+            present = monthly_totals[month][student]["present"]
+            absent = monthly_totals[month][student]["absent"]
+            month_present += present
+            month_absent += absent
+            student_cells.append(f"<td>{present} P · {absent} A</td>")
+        month_rows.append(
+            f"<tr><td>{month_label}</td>{''.join(student_cells)}"
+            f"<td>{month_present + month_absent}</td></tr>"
+        )
+    selected_year = html.escape(value)
+    selected_month = html.escape(today_in_india()[:7] if value == today_in_india()[:4] else value + "-01")
+    nav_month = f"/reports?period=month&month={selected_month}"
+    nav_year = f"/reports?period=year&year={selected_year}"
+    content = f"""<main class="wrap">
+      <div class="headrow"><div><div class="eyebrow">Attendance history</div>
+        <h1>Yearly report</h1><p class="sub">Student-wise yearly totals aur month-by-month breakdown.</p>
+      </div><span class="teacher">Class teacher · Piyush Sir</span></div>
+      <nav class="page-nav"><a href="/">Mark attendance</a><a class="active" href="/reports">Previous attendance</a></nav>
+      <div class="page-nav"><a href="{nav_month}">Monthly</a><a class="active" href="{nav_year}">Yearly</a></div>
+      <form method="get" action="/reports" class="toolbar">
+        <input type="hidden" name="period" value="year">
+        <div><label for="year">Select year</label><input id="year" name="year" type="number" min="2000" max="9998" value="{selected_year}" required></div>
+        <button type="submit">View year</button>
+      </form>
+      <section class="stats report-summary">
+        <div class="card stat"><span>Days with attendance</span><strong>{len(recorded_days)}</strong></div>
+        <div class="card stat"><span>Present marks</span><strong>{present_total}</strong></div>
+        <div class="card stat"><span>Absent marks</span><strong>{absent_total}</strong></div>
+      </section>
+      <section class="card table-card report-table">
+        <div class="table-title"><h2>Student summary · {selected_year}</h2><span class="sub">Rate from marked days</span></div>
+        <table><thead><tr><th>Student</th><th>Present</th><th>Absent</th><th>Attendance rate</th></tr></thead>
+        <tbody>{''.join(summary_rows)}</tbody></table>
+      </section>
+      <section class="card table-card report-table">
+        <div class="table-title"><h2>Month-by-month</h2><span class="sub">{selected_year}</span></div>
+        <table><thead><tr><th>Month</th>{''.join(f'<th>{html.escape(student)} (P/A)</th>' for student in STUDENTS)}<th>Total marks</th></tr></thead>
+        <tbody>{''.join(month_rows)}</tbody></table>
+      </section>
+    </main>"""
+    return page("Yearly report", content)
 
 
 def session_token_hash(token):
@@ -344,7 +523,7 @@ def application(environ, start_response):
         ), headers=(("Allow", "GET, POST"),))
 
     if method == "GET":
-        if path != "/":
+        if path not in ("/", "/reports"):
             return respond(start_response, 404, page(
                 "Not found",
                 '<main class="wrap"><h1>Page not found</h1></main>',
@@ -353,6 +532,25 @@ def application(environ, start_response):
         if not session:
             return respond(start_response, 200, login_page())
         query = parse_qs(environ.get("QUERY_STRING", ""))
+        if path == "/reports":
+            period = query.get("period", ["month"])[0]
+            if period == "year":
+                selected_year = query.get("year", [today_in_india()[:4]])[0]
+                if not valid_year(selected_year):
+                    selected_year = today_in_india()[:4]
+                return respond(
+                    start_response,
+                    200,
+                    reports_page("year", selected_year, session["csrf"]),
+                )
+            selected_month = query.get("month", [today_in_india()[:7]])[0]
+            if not valid_month(selected_month):
+                selected_month = today_in_india()[:7]
+            return respond(
+                start_response,
+                200,
+                reports_page("month", selected_month, session["csrf"]),
+            )
         selected_date = query.get("date", [today_in_india()])[0]
         if not valid_date(selected_date):
             selected_date = today_in_india()

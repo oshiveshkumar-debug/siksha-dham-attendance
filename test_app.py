@@ -107,6 +107,22 @@ class AttendanceSiteTests(unittest.TestCase):
         self.assertIn("Present", page)
         self.assertIn(">2</strong>", page)
 
+        monthly = self.request(
+            "/reports?period=month&month=2026-12",
+            cookie=cookie,
+        ).read().decode()
+        self.assertIn("Monthly report", monthly)
+        self.assertIn("25 Dec 2026", monthly)
+        self.assertIn("Yash", monthly)
+
+        yearly = self.request(
+            "/reports?period=year&year=2026",
+            cookie=cookie,
+        ).read().decode()
+        self.assertIn("Yearly report", yearly)
+        self.assertIn("December", yearly)
+        self.assertIn("1 P · 0 A", yearly)
+
     def test_login_rejects_wrong_password_and_attendance_rejects_unknown_student(self):
         denied = self.request("/login", {"password": "wrong"})
         self.assertIn("Password galat hai", denied.read().decode())

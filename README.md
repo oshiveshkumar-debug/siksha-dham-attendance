@@ -30,12 +30,12 @@ Admin sessions are kept in the SQLite database and expire after eight hours.
 ## GitHub Pages + PythonAnywhere deployment
 
 GitHub Pages publishes the interface at
-`https://oshiveshkumar-debug.github.io/siksha-dham-attendance/`. The attendance
-API runs separately on PythonAnywhere, which supplies a URL like
+`https://oshiveshkumar-debug.github.io/siksha-dham-attendance/` from `main`
+branch root. The attendance API runs separately on PythonAnywhere, which supplies a URL like
 `https://YOUR_USERNAME.pythonanywhere.com` and persistent home-directory storage.
 
 1. The repository must be public for GitHub Pages on the free GitHub plan.
-   The workflow deploys the `site/` interface automatically after a push.
+   In **Settings → Pages**, select branch `main` and folder `/ (root)`.
 2. Create a PythonAnywhere account and a Python 3.10+ web app. In its Bash
    console, clone this repository.
 3. Copy `pythonanywhere_wsgi.py` into the app's WSGI configuration file. Set

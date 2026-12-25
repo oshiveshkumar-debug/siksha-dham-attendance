@@ -1,4 +1,4 @@
-# Siksha Dham Institute — Online Attendance
+# Piyush · Siksha Dham Institute — Online Attendance
 
 A small web-based attendance register for Piyush Sir. It starts with Yash,
 Shivesh, and Yasir; attendance is saved by date in a local SQLite database.

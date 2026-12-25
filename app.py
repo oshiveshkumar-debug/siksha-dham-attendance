@@ -70,7 +70,7 @@ def page(title, content):
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
-  <title>{html.escape(title)} · Siksha Dham Institute</title>
+  <title>{html.escape(title)} · Piyush · Siksha Dham Institute</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -162,7 +162,7 @@ def page(title, content):
 <body>
   <header class="topbar"><div class="topbar-inner">
     <img class="brand-mark" src="/static/siksha-dham-banner.png?v=3" alt="Siksha Dham Institute logo">
-    <div class="brand">Siksha Dham Institute<small>Online Attendance · Piyush Sir</small></div>
+    <div class="brand">Piyush · Siksha Dham Institute<small>Online Attendance · Piyush Sir</small></div>
     <div class="address">Shiv Mandir, Majhuaan</div>
   </div></header>
   {content}

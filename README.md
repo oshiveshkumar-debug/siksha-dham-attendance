@@ -32,6 +32,11 @@ is not included in this repository.
 3. Use **Previous attendance** to review monthly or yearly records.
 4. Choose **Download backup** regularly to save your records.
 
+If you forget the password, choose **Forgot password? Reset on this device**
+on the login screen, confirm the reset, and create a new password. Attendance
+records stay on the device. Since this is only a local convenience lock, it is
+not suitable for protecting sensitive data.
+
 The backup is a JSON file and contains attendance data, not the password
 verifier. The old Python/SQLite backend files in this repository are not used
 by the GitHub Pages site.

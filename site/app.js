@@ -104,8 +104,19 @@ function setPasswordMode() {
   document.querySelector("#password-label").textContent = firstUse ? "Choose admin password" : "Admin password";
   document.querySelector("#confirm-wrap").hidden = !firstUse;
   document.querySelector("#login-button").textContent = firstUse ? "Save password" : "Continue";
+  document.querySelector("#reset-password").hidden = firstUse;
   document.querySelector("#local-note").hidden = !firstUse;
   passwordInput.autocomplete = firstUse ? "new-password" : "current-password";
+}
+
+function resetPassword() {
+  if (!localStorage.getItem(PASSWORD_KEY)) return;
+  if (!window.confirm("Reset the password for this browser? Attendance records will stay on this device.")) return;
+  localStorage.removeItem(PASSWORD_KEY);
+  sessionStorage.removeItem(UNLOCK_KEY);
+  loginError.textContent = "Password reset. Choose your new password below.";
+  setPasswordMode();
+  passwordInput.focus();
 }
 
 function showApp() {
@@ -326,6 +337,7 @@ document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => setActiveView(tab.dataset.view));
 });
 document.querySelector("#logout-button").addEventListener("click", () => showLogin());
+document.querySelector("#reset-password").addEventListener("click", resetPassword);
 dateInput.value = localDate();
 dateInput.addEventListener("change", loadAttendance);
 studentRows.addEventListener("click", (event) => {

@@ -4,7 +4,8 @@ A small web-based attendance register for Piyush Sir. It starts with Yash,
 Shivesh, and Yasir; attendance is saved by date in a local SQLite database.
 The supplied institute image is shown in the site banner, with the address
 **Shiv Mandir, Majhuaan**. Previous records can be reviewed in monthly and
-yearly student-wise reports.
+yearly student-wise reports. The static GitHub Pages interface uses a separate
+Python API so the admin password and attendance database are not published.
 
 ## Run it
 
@@ -26,25 +27,27 @@ database file and deployment secrets private. The app binds to all interfaces;
 for public hosting, use a host that provides HTTPS and persistent disk storage.
 Admin sessions are kept in the SQLite database and expire after eight hours.
 
-## PythonAnywhere free deployment
+## GitHub Pages + PythonAnywhere deployment
 
-PythonAnywhere supplies a URL in the form
+GitHub Pages publishes the interface at
+`https://oshiveshkumar-debug.github.io/siksha-dham-attendance/`. The attendance
+API runs separately on PythonAnywhere, which supplies a URL like
 `https://YOUR_USERNAME.pythonanywhere.com` and persistent home-directory storage.
-You must create your own free account; a live URL cannot exist until the account
-has a username and the web app is reloaded.
 
-1. In a PythonAnywhere Bash console, clone this private repository. GitHub may
-   ask for your username and a personal access token; enter those only in the
-   console, never in chat or in a committed file.
-2. Create a Python 3.10+ web app and open its WSGI configuration file.
-3. Copy the contents of `pythonanywhere_wsgi.py` into that WSGI file. Set
-   `ADMIN_PASSWORD` there to a new private password of at least 12 characters.
-   The password previously shared in chat should not be reused on a public site.
-4. Save the WSGI file and press **Reload** in the PythonAnywhere web app page.
-   Attendance is stored at `~/attendance.db`, outside the cloned project.
+1. The repository must be public for GitHub Pages on the free GitHub plan.
+   The workflow deploys the `site/` interface automatically after a push.
+2. Create a PythonAnywhere account and a Python 3.10+ web app. In its Bash
+   console, clone this repository.
+3. Copy `pythonanywhere_wsgi.py` into the app's WSGI configuration file. Set
+   `ADMIN_PASSWORD` there to a new private 12+ character password. Do not put
+   the password in GitHub; the one shared in chat should not be reused publicly.
+4. Save and press **Reload** in PythonAnywhere. The API origin is restricted
+   to this GitHub Pages site, and attendance is stored in `~/attendance.db`.
+5. Confirm `site/config.js` points at the PythonAnywhere username you chose.
 
-After reload, open `https://YOUR_USERNAME.pythonanywhere.com`. Keep a backup of
-`~/attendance.db`; it contains the attendance record and admin sessions.
+The GitHub Pages site can open before the API is ready, but login and attendance
+will work only after the PythonAnywhere app is deployed and reloaded. Keep a
+backup of `~/attendance.db`; it contains the attendance record and admin sessions.
 
 ## Attendance
 

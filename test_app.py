@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 import tempfile
@@ -35,16 +36,27 @@ class AttendanceSiteTests(unittest.TestCase):
         self.server.server_close()
         self.temporary_directory.cleanup()
 
-    def request(self, path, data=None, cookie=None):
+    def request(self, path, data=None, cookie=None, json_body=None, token=None, origin=None, method=None):
         headers = {}
-        if data is not None:
+        if json_body is not None:
+            headers["Content-Type"] = "application/json"
+        elif data is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         if cookie:
             headers["Cookie"] = cookie
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if origin:
+            headers["Origin"] = origin
         request = Request(
             self.base_url + path,
-            data=urlencode(data).encode() if data is not None else None,
+            data=(
+                json.dumps(json_body).encode()
+                if json_body is not None
+                else urlencode(data).encode() if data is not None else None
+            ),
             headers=headers,
+            method=method,
         )
         try:
             response = self.opener.open(request)
@@ -122,6 +134,44 @@ class AttendanceSiteTests(unittest.TestCase):
         self.assertIn("Yearly report", yearly)
         self.assertIn("December", yearly)
         self.assertIn("1 P · 0 A", yearly)
+
+    def test_api_uses_bearer_auth_cors_and_returns_monthly_yearly_history(self):
+        origin = app.PAGES_ORIGIN
+        preflight = self.request(
+            "/api/attendance",
+            origin=origin,
+            method="OPTIONS",
+        )
+        self.assertEqual(preflight.status, 204)
+        self.assertEqual(preflight.headers["Access-Control-Allow-Origin"], origin)
+
+        login = self.request(
+            "/api/login",
+            json_body={"password": app.ADMIN_PASSWORD},
+            origin=origin,
+        )
+        self.assertEqual(login.status, 200)
+        token = json.loads(login.read())["token"]
+
+        saved = self.request(
+            "/api/attendance",
+            json_body={"date": "2026-11-12", "student": "Shivesh", "status": "present"},
+            token=token,
+            origin=origin,
+        )
+        self.assertEqual(saved.status, 200)
+        monthly = self.request(
+            "/api/reports?period=month&month=2026-11",
+            token=token,
+            origin=origin,
+        )
+        self.assertEqual(json.loads(monthly.read())["totals"]["Shivesh"]["present"], 1)
+        yearly = self.request(
+            "/api/reports?period=year&year=2026",
+            token=token,
+            origin=origin,
+        )
+        self.assertEqual(json.loads(yearly.read())["months"][10]["students"]["Shivesh"]["present"], 1)
 
     def test_login_rejects_wrong_password_and_attendance_rejects_unknown_student(self):
         denied = self.request("/login", {"password": "wrong"})

@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import html
+import json
 import os
 import secrets
 import sqlite3
@@ -15,9 +16,11 @@ from wsgiref.simple_server import make_server
 STUDENTS = ("Yash", "Shivesh", "Yasir")
 DB_PATH = os.environ.get("ATTENDANCE_DB", "attendance.db")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+PAGES_ORIGIN = os.environ.get("PAGES_ORIGIN", "https://oshiveshkumar-debug.github.io")
 SESSION_TTL = timedelta(hours=8)
 INDIA_TZ = timezone(timedelta(hours=5, minutes=30))
 STATUS_TEXT = {
+    204: "No Content",
     200: "OK",
     303: "See Other",
     400: "Bad Request",
@@ -427,12 +430,9 @@ def session_token_hash(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def get_session(environ):
-    jar = cookies.SimpleCookie(environ.get("HTTP_COOKIE", ""))
-    morsel = jar.get("sd_session")
-    if not morsel:
+def session_for_token(token):
+    if not token:
         return None, None
-    token = morsel.value
     token_hash = session_token_hash(token)
     with sqlite3.connect(DB_PATH) as db:
         row = db.execute(
@@ -445,6 +445,19 @@ def get_session(environ):
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
             return None, None
     return token, {"csrf": row[0]}
+
+
+def get_session(environ):
+    jar = cookies.SimpleCookie(environ.get("HTTP_COOKIE", ""))
+    morsel = jar.get("sd_session")
+    return session_for_token(morsel.value if morsel else "")
+
+
+def get_bearer_session(environ):
+    authorization = environ.get("HTTP_AUTHORIZATION", "")
+    if not authorization.startswith("Bearer "):
+        return None, None
+    return session_for_token(authorization[7:])
 
 
 def create_session():
@@ -489,9 +502,204 @@ def first(form, key):
     return form.get(key, [""])[0]
 
 
+def parse_json_body(environ):
+    try:
+        size = int(environ.get("CONTENT_LENGTH") or "0")
+    except ValueError:
+        return None
+    if size < 0 or size > 10000:
+        return None
+    try:
+        value = json.loads(environ["wsgi.input"].read(size).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def api_headers(environ):
+    origin = environ.get("HTTP_ORIGIN", "")
+    if origin != PAGES_ORIGIN:
+        return ()
+    return (
+        ("Access-Control-Allow-Origin", PAGES_ORIGIN),
+        ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+        ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
+        ("Vary", "Origin"),
+    )
+
+
+def api_response(start_response, environ, status, payload):
+    return respond(
+        start_response,
+        status,
+        json.dumps(payload, ensure_ascii=False),
+        "application/json; charset=utf-8",
+        api_headers(environ),
+    )
+
+
+def api_report(period, value):
+    if period == "month":
+        start = datetime.strptime(value, "%Y-%m").date()
+        end = date(start.year + 1, 1, 1) if start.month == 12 else date(start.year, start.month + 1, 1)
+        with sqlite3.connect(DB_PATH) as db:
+            records = db.execute(
+                """SELECT attendance_date, student, status FROM attendance
+                   WHERE attendance_date >= ? AND attendance_date < ?
+                   ORDER BY attendance_date DESC, student""",
+                (start.isoformat(), end.isoformat()),
+            ).fetchall()
+        totals = {student: {"present": 0, "absent": 0} for student in STUDENTS}
+        by_date = {}
+        for attendance_date, student, status in records:
+            totals[student][status] += 1
+            by_date.setdefault(attendance_date, {})[student] = status
+        days = [
+            {
+                "date": attendance_date,
+                "students": {student: day.get(student) for student in STUDENTS},
+            }
+            for attendance_date, day in by_date.items()
+        ]
+        return {
+            "period": "month",
+            "value": value,
+            "days_with_attendance": len(by_date),
+            "totals": totals,
+            "days": days,
+        }
+
+    start = date(int(value), 1, 1)
+    end = date(int(value) + 1, 1, 1)
+    with sqlite3.connect(DB_PATH) as db:
+        records = db.execute(
+            """SELECT attendance_date, student, status FROM attendance
+               WHERE attendance_date >= ? AND attendance_date < ?
+               ORDER BY attendance_date""",
+            (start.isoformat(), end.isoformat()),
+        ).fetchall()
+    totals = {student: {"present": 0, "absent": 0} for student in STUDENTS}
+    monthly_totals = {
+        month: {student: {"present": 0, "absent": 0} for student in STUDENTS}
+        for month in range(1, 13)
+    }
+    recorded_days = set()
+    for attendance_date, student, status in records:
+        month = date.fromisoformat(attendance_date).month
+        totals[student][status] += 1
+        monthly_totals[month][student][status] += 1
+        recorded_days.add(attendance_date)
+    months = []
+    for month in range(1, 13):
+        students = monthly_totals[month]
+        months.append({
+            "month": date(start.year, month, 1).strftime("%B"),
+            "students": students,
+            "present": sum(item["present"] for item in students.values()),
+            "absent": sum(item["absent"] for item in students.values()),
+        })
+    return {
+        "period": "year",
+        "value": value,
+        "days_with_attendance": len(recorded_days),
+        "totals": totals,
+        "months": months,
+    }
+
+
+def api_application(environ, start_response, method, path):
+    headers = api_headers(environ)
+    if method == "OPTIONS":
+        if not headers:
+            return api_response(start_response, environ, 403, {"error": "Origin not allowed."})
+        return respond(start_response, 204, headers=headers)
+    if method not in ("GET", "POST"):
+        return api_response(start_response, environ, 405, {"error": "Method not allowed."})
+    if len(ADMIN_PASSWORD) < 12:
+        return api_response(start_response, environ, 503, {"error": "Admin password is not configured."})
+
+    if path == "/api/login" and method == "POST":
+        body = parse_json_body(environ)
+        if body is None:
+            return api_response(start_response, environ, 400, {"error": "Invalid JSON request."})
+        password = body.get("password")
+        if not isinstance(password, str) or not hmac.compare_digest(
+            password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8")
+        ):
+            return api_response(start_response, environ, 401, {"error": "Incorrect admin password."})
+        token, _ = create_session()
+        return api_response(start_response, environ, 200, {"token": token})
+
+    token, session = get_bearer_session(environ)
+    if not session:
+        return api_response(start_response, environ, 401, {"error": "Please log in again."})
+
+    if path == "/api/logout" and method == "POST":
+        with sqlite3.connect(DB_PATH) as db:
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (session_token_hash(token),))
+        return api_response(start_response, environ, 200, {"ok": True})
+
+    if path == "/api/attendance" and method == "GET":
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+        selected_date = query.get("date", [today_in_india()])[0]
+        if not valid_date(selected_date):
+            return api_response(start_response, environ, 400, {"error": "Invalid attendance date."})
+        with sqlite3.connect(DB_PATH) as db:
+            records = dict(db.execute(
+                "SELECT student, status FROM attendance WHERE attendance_date = ?",
+                (selected_date,),
+            ).fetchall())
+        return api_response(
+            start_response,
+            environ,
+            200,
+            {
+                "date": selected_date,
+                "students": [{"name": student, "status": records.get(student)} for student in STUDENTS],
+            },
+        )
+
+    if path == "/api/attendance" and method == "POST":
+        body = parse_json_body(environ)
+        if body is None:
+            return api_response(start_response, environ, 400, {"error": "Invalid JSON request."})
+        selected_date = body.get("date")
+        student = body.get("student")
+        status = body.get("status")
+        if not valid_date(selected_date) or student not in STUDENTS or status not in ("present", "absent"):
+            return api_response(start_response, environ, 400, {"error": "Invalid attendance details."})
+        with sqlite3.connect(DB_PATH) as db:
+            db.execute(
+                """INSERT INTO attendance (attendance_date, student, status) VALUES (?, ?, ?)
+                   ON CONFLICT(attendance_date, student) DO UPDATE SET status = excluded.status""",
+                (selected_date, student, status),
+            )
+        return api_response(start_response, environ, 200, {"ok": True})
+
+    if path == "/api/reports" and method == "GET":
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+        period = query.get("period", ["month"])[0]
+        if period == "year":
+            value = query.get("year", [today_in_india()[:4]])[0]
+            if not valid_year(value):
+                return api_response(start_response, environ, 400, {"error": "Invalid report year."})
+        elif period == "month":
+            value = query.get("month", [today_in_india()[:7]])[0]
+            if not valid_month(value):
+                return api_response(start_response, environ, 400, {"error": "Invalid report month."})
+        else:
+            return api_response(start_response, environ, 400, {"error": "Choose month or year."})
+        return api_response(start_response, environ, 200, api_report(period, value))
+
+    return api_response(start_response, environ, 404, {"error": "API route not found."})
+
+
 def application(environ, start_response):
     method = environ.get("REQUEST_METHOD", "GET").upper()
     path = environ.get("PATH_INFO", "/")
+
+    if path.startswith("/api/"):
+        return api_application(environ, start_response, method, path)
 
     if method == "GET" and path == "/static/siksha-dham-banner.png":
         image_path = Path(__file__).parent / "static" / "siksha-dham-banner.png"

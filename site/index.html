@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f8">
+  <title>Siksha Dham Institute · Attendance</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="brand">
+      <img src="./assets/siksha-dham-banner.png" alt="Siksha Dham Institute emblem">
+      <div>
+        <strong>Siksha Dham Institute</strong>
+        <span>Online attendance · Piyush Sir</span>
+      </div>
+    </div>
+    <div class="address">Shiv Mandir, Majhuaan</div>
+  </header>
+
+  <main class="page-shell">
+    <section id="login-view" class="login-layout">
+      <div class="intro">
+        <span class="eyebrow">Attendance portal</span>
+        <h1>Every day,<br><em>one clear record.</em></h1>
+        <p>Daily attendance and student history, kept together for Siksha Dham Institute.</p>
+        <div class="intro-note"><span class="online-dot"></span> Secure staff access</div>
+      </div>
+      <form id="login-form" class="panel login-panel">
+        <div class="panel-icon" aria-hidden="true">SD</div>
+        <span class="eyebrow">Admin sign in</span>
+        <h2>Welcome back</h2>
+        <p class="muted">Piyush Sir, sign in to manage attendance.</p>
+        <label for="password">Admin password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button class="primary-button wide" type="submit">Continue <span aria-hidden="true">→</span></button>
+        <p id="login-error" class="feedback" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section id="app-view" class="app-view" hidden>
+      <div class="page-heading">
+        <div>
+          <span class="eyebrow">Class overview</span>
+          <h1 id="page-title">Daily attendance</h1>
+          <p id="page-subtitle" class="muted">Mark attendance for your students.</p>
+        </div>
+        <div class="heading-actions">
+          <span class="teacher-pill"><span class="online-dot"></span> Piyush Sir</span>
+          <button id="logout-button" class="quiet-button" type="button">Log out</button>
+        </div>
+      </div>
+
+      <nav class="tabs" aria-label="Attendance sections">
+        <button class="tab active" data-view="daily" type="button">Daily attendance</button>
+        <button class="tab" data-view="history" type="button">Previous attendance</button>
+      </nav>
+
+      <section id="daily-view">
+        <div class="toolbar panel">
+          <label for="attendance-date">Attendance date</label>
+          <input id="attendance-date" type="date">
+          <span class="toolbar-spacer"></span>
+          <span id="save-feedback" class="muted" role="status" aria-live="polite"></span>
+        </div>
+        <div id="stat-cards" class="stat-grid"></div>
+        <section class="panel roster-panel">
+          <div class="section-heading">
+            <div><h2>Student list</h2><p class="muted">Tap Present or Absent to save.</p></div>
+            <span id="student-count" class="count-pill"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Student</th><th>Today’s status</th><th>Mark attendance</th></tr></thead>
+              <tbody id="student-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <section id="history-view" hidden>
+        <div class="toolbar panel">
+          <label for="report-period">Report</label>
+          <select id="report-period">
+            <option value="month">Monthly</option>
+            <option value="year">Yearly</option>
+          </select>
+          <label id="period-label" for="period-value">Month</label>
+          <input id="period-value" type="month">
+          <button id="load-report" class="primary-button" type="button">View report</button>
+        </div>
+        <div id="report-content"></div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>

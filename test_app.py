@@ -68,7 +68,10 @@ class AttendanceSiteTests(unittest.TestCase):
 
     def test_banner_is_served_and_has_institute_identity(self):
         response = self.request("/")
-        self.assertIn(b"Siksha Dham Institute", response.read())
+        page = response.read()
+        self.assertIn(b"Siksha Dham Institute", page)
+        for student in app.STUDENTS:
+            self.assertIn(student.encode(), page)
         banner = self.request("/static/siksha-dham-banner.png")
         self.assertEqual(banner.headers["Content-Type"], "image/png")
         self.assertTrue(banner.read().startswith(b"\x89PNG"))
@@ -83,6 +86,8 @@ class AttendanceSiteTests(unittest.TestCase):
         cookie = self.login()
         dashboard = self.request("/", cookie=cookie).read().decode()
         csrf = re.search(r'name="csrf" value="([^"]+)"', dashboard).group(1)
+        self.assertIn('name="status" value="present"', dashboard)
+        self.assertIn('name="status" value="absent"', dashboard)
         saved = self.request(
             "/attendance",
             {

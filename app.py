@@ -93,8 +93,17 @@ def page(title, content):
     .absent {{ color:#a5414b; background:#fff0f1; }}
     .unset {{ color:#69758a; background:#f0f2f6; }}
     .badge:before {{ content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }}
-    .row-action {{ width:155px; min-height:38px; padding:0 9px; }}
-    .actions {{ display:flex; align-items:center; justify-content:flex-end; gap:10px; }}
+    .actions {{ display:flex; align-items:center; justify-content:flex-start; gap:8px; }}
+    .mark-form {{ margin:0; }}
+    .mark-button {{ min-height:38px; padding:0 12px; font-size:12px; }}
+    .mark-present {{ background:#e9f8f0; color:#16734c; }}
+    .mark-present:hover {{ background:#d8f1e4; }}
+    .mark-absent {{ background:#fff0f1; color:#a5414b; }}
+    .mark-absent:hover {{ background:#ffe0e3; }}
+    .mark-button.is-current {{ box-shadow:inset 0 0 0 2px currentColor; }}
+    .roster-preview {{ margin:20px 0 6px; padding:14px; border-radius:12px; background:#f6f7fb; }}
+    .roster-preview span {{ display:block; color:var(--muted); font-size:12px; font-weight:700; margin-bottom:7px; }}
+    .roster-preview strong {{ font-size:14px; }}
     .logout {{ color:#566176; background:#f0f2f6; }}
     .logout:hover {{ background:#e4e8f0; }}
     .empty {{ text-align:center; color:var(--muted); padding:28px; }}
@@ -105,8 +114,17 @@ def page(title, content):
       .address {{ max-width:110px; font-size:11px; }}
       .headrow {{ display:block; }} .teacher {{ display:inline-block; margin-top:16px; }}
       .stats {{ gap:8px; }} .stat {{ padding:14px 12px; }} .stat strong {{ font-size:22px; }}
-      th,td {{ padding:13px 10px; }} .row-action {{ width:120px; font-size:12px; }}
+      th,td {{ padding:13px 10px; }}
       .table-title {{ padding:16px; }} .login-card {{ margin:35px auto; padding:25px; }}
+      .table-card {{ overflow-x:auto; }}
+      table,tbody,tr,td {{ display:block; width:100%; }}
+      thead {{ display:none; }}
+      tbody tr {{ padding:8px 0; border-bottom:1px solid var(--line); }}
+      tbody tr:last-child {{ border-bottom:0; }}
+      th,td {{ border:0; padding:7px 16px; }}
+      td:nth-child(1):before {{ content:"Student"; display:block; color:var(--muted); font-size:11px; margin-bottom:3px; }}
+      td:nth-child(2):before {{ content:"Status"; display:block; color:var(--muted); font-size:11px; margin-bottom:5px; }}
+      td:nth-child(3):before {{ content:"Mark attendance"; display:block; color:var(--muted); font-size:11px; margin-bottom:7px; }}
     }}
   </style>
 </head>
@@ -161,9 +179,11 @@ class AttendanceHandler(BaseHTTPRequestHandler):
 
     def login_page(self, error=""):
         error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
+        students = " · ".join(html.escape(student) for student in STUDENTS)
         content = f"""<main class="wrap"><section class="card login-card">
           <div class="eyebrow">Admin portal</div><h1>Welcome back</h1>
           <p class="sub">Piyush Sir ke attendance dashboard mein login karein.</p>
+          <div class="roster-preview"><span>Student list</span><strong>{students}</strong></div>
           {error_html}
           <form method="post" action="/login">
             <label for="password">Admin password</label>
@@ -189,18 +209,22 @@ class AttendanceHandler(BaseHTTPRequestHandler):
             status = records.get(student)
             label = {"present": "Present", "absent": "Absent"}.get(status, "Not marked")
             badge = status or "unset"
+            mark_buttons = []
+            for value, button_label, color in (
+                ("present", "Present", "mark-present"),
+                ("absent", "Absent", "mark-absent"),
+            ):
+                current = " is-current" if status == value else ""
+                mark_buttons.append(f"""<form method="post" action="/attendance" class="mark-form">
+                  <input type="hidden" name="csrf" value="{html.escape(session['csrf'])}">
+                  <input type="hidden" name="date" value="{html.escape(selected_date)}">
+                  <input type="hidden" name="student" value="{html.escape(student)}">
+                  <input type="hidden" name="status" value="{value}">
+                  <button class="mark-button {color}{current}" type="submit">{button_label}</button>
+                </form>""")
             rows.append(f"""<tr><td class="name">{html.escape(student)}</td>
               <td><span class="badge {badge}">{label}</span></td>
-              <td><form method="post" action="/attendance" class="actions">
-                <input type="hidden" name="csrf" value="{html.escape(session['csrf'])}">
-                <input type="hidden" name="date" value="{html.escape(selected_date)}">
-                <input type="hidden" name="student" value="{html.escape(student)}">
-                <select class="row-action" name="status" aria-label="Attendance status for {html.escape(student)}">
-                  <option value="present" {"selected" if status == "present" else ""}>Present</option>
-                  <option value="absent" {"selected" if status == "absent" else ""}>Absent</option>
-                </select>
-                <button type="submit">Save</button>
-              </form></td></tr>""")
+              <td><div class="actions">{''.join(mark_buttons)}</div></td></tr>""")
         message = '<p class="error" style="color:#16734c;background:#e9f8f0">' + html.escape(notice) + '</p>' if notice else ""
         content = f"""<main class="wrap">
           <div class="headrow"><div><div class="eyebrow">Attendance management</div>

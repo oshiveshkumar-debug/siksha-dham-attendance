@@ -87,7 +87,9 @@ def page(title, content):
     th,td {{ text-align:left; padding:15px 22px; border-bottom:1px solid #eff1f5; font-size:14px; }}
     th {{ color:var(--muted); font-size:12px; font-weight:700; }}
     tbody tr:last-child td {{ border-bottom:0; }}
-    .name {{ font-weight:700; }}
+    .student-cell {{ display:flex; align-items:center; gap:12px; }}
+    .student-avatar {{ width:38px; height:38px; border-radius:12px; display:grid; place-items:center; background:#f2e7d6; color:#68451e; font:800 15px Manrope,sans-serif; }}
+    .name {{ font-weight:700; font-size:15px; }}
     .badge {{ display:inline-flex; align-items:center; gap:7px; border-radius:99px; padding:6px 10px; font-size:12px; font-weight:700; }}
     .present {{ color:#16734c; background:#e9f8f0; }}
     .absent {{ color:#a5414b; background:#fff0f1; }}
@@ -101,9 +103,6 @@ def page(title, content):
     .mark-absent {{ background:#fff0f1; color:#a5414b; }}
     .mark-absent:hover {{ background:#ffe0e3; }}
     .mark-button.is-current {{ box-shadow:inset 0 0 0 2px currentColor; }}
-    .roster-preview {{ margin:20px 0 6px; padding:14px; border-radius:12px; background:#f6f7fb; }}
-    .roster-preview span {{ display:block; color:var(--muted); font-size:12px; font-weight:700; margin-bottom:7px; }}
-    .roster-preview strong {{ font-size:14px; }}
     .logout {{ color:#566176; background:#f0f2f6; }}
     .logout:hover {{ background:#e4e8f0; }}
     .empty {{ text-align:center; color:var(--muted); padding:28px; }}
@@ -130,7 +129,7 @@ def page(title, content):
 </head>
 <body>
   <header class="topbar"><div class="topbar-inner">
-    <img class="brand-mark" src="/static/siksha-dham-banner.png" alt="Siksha Dham Institute logo">
+    <img class="brand-mark" src="/static/siksha-dham-banner.png?v=3" alt="Siksha Dham Institute logo">
     <div class="brand">Siksha Dham Institute<small>Online Attendance · Piyush Sir</small></div>
     <div class="address">Shiv Mandir, Majhuaan</div>
   </div></header>
@@ -179,11 +178,9 @@ class AttendanceHandler(BaseHTTPRequestHandler):
 
     def login_page(self, error=""):
         error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
-        students = " · ".join(html.escape(student) for student in STUDENTS)
         content = f"""<main class="wrap"><section class="card login-card">
           <div class="eyebrow">Admin portal</div><h1>Welcome back</h1>
           <p class="sub">Piyush Sir ke attendance dashboard mein login karein.</p>
-          <div class="roster-preview"><span>Student list</span><strong>{students}</strong></div>
           {error_html}
           <form method="post" action="/login">
             <label for="password">Admin password</label>
@@ -222,7 +219,9 @@ class AttendanceHandler(BaseHTTPRequestHandler):
                   <input type="hidden" name="status" value="{value}">
                   <button class="mark-button {color}{current}" type="submit">{button_label}</button>
                 </form>""")
-            rows.append(f"""<tr><td class="name">{html.escape(student)}</td>
+            rows.append(f"""<tr><td><div class="student-cell">
+              <span class="student-avatar">{html.escape(student[0])}</span>
+              <span class="name">{html.escape(student)}</span></div></td>
               <td><span class="badge {badge}">{label}</span></td>
               <td><div class="actions">{''.join(mark_buttons)}</div></td></tr>""")
         message = '<p class="error" style="color:#16734c;background:#e9f8f0">' + html.escape(notice) + '</p>' if notice else ""

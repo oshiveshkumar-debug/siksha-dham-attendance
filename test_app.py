@@ -3,11 +3,11 @@ import secrets
 import tempfile
 import threading
 import unittest
-from http.server import HTTPServer
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from wsgiref.simple_server import make_server
 
 import app
 
@@ -22,9 +22,8 @@ class AttendanceSiteTests(unittest.TestCase):
         self.temporary_directory = tempfile.TemporaryDirectory()
         app.DB_PATH = f"{self.temporary_directory.name}/attendance.db"
         app.ADMIN_PASSWORD = "test-" + secrets.token_urlsafe(18)
-        app.SESSIONS.clear()
         app.initialize_db()
-        self.server = HTTPServer(("127.0.0.1", 0), app.AttendanceHandler)
+        self.server = make_server("127.0.0.1", 0, app.application)
         self.thread = threading.Thread(target=self.server.serve_forever)
         self.thread.start()
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
@@ -34,7 +33,6 @@ class AttendanceSiteTests(unittest.TestCase):
         self.server.shutdown()
         self.thread.join()
         self.server.server_close()
-        app.SESSIONS.clear()
         self.temporary_directory.cleanup()
 
     def request(self, path, data=None, cookie=None):

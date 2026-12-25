@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import hashlib
 import hmac
 import html
 import os
@@ -6,16 +7,27 @@ import secrets
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from http import cookies
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs
+from wsgiref.simple_server import make_server
 
 
 STUDENTS = ("Yash", "Shivesh", "Yasir")
 DB_PATH = os.environ.get("ATTENDANCE_DB", "attendance.db")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
-SESSIONS = {}
 SESSION_TTL = timedelta(hours=8)
+INDIA_TZ = timezone(timedelta(hours=5, minutes=30))
+STATUS_TEXT = {
+    200: "OK",
+    303: "See Other",
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    405: "Method Not Allowed",
+    500: "Internal Server Error",
+    503: "Service Unavailable",
+}
 
 
 def initialize_db():
@@ -28,6 +40,13 @@ def initialize_db():
                 PRIMARY KEY (attendance_date, student)
             )"""
         )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                csrf_token TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            )"""
+        )
 
 
 def valid_date(value):
@@ -35,6 +54,10 @@ def valid_date(value):
         return date.fromisoformat(value).isoformat() == value
     except (TypeError, ValueError):
         return False
+
+
+def today_in_india():
+    return datetime.now(INDIA_TZ).date().isoformat()
 
 
 def page(title, content):
@@ -105,7 +128,6 @@ def page(title, content):
     .mark-button.is-current {{ box-shadow:inset 0 0 0 2px currentColor; }}
     .logout {{ color:#566176; background:#f0f2f6; }}
     .logout:hover {{ background:#e4e8f0; }}
-    .empty {{ text-align:center; color:var(--muted); padding:28px; }}
     .help {{ color:var(--muted); font-size:12px; line-height:1.6; margin-top:14px; }}
     @media(max-width:650px) {{
       .wrap {{ margin:32px auto; padding:0 15px; }} .topbar-inner {{ padding:13px 16px; gap:12px; }}
@@ -138,47 +160,11 @@ def page(title, content):
 </html>"""
 
 
-class AttendanceHandler(BaseHTTPRequestHandler):
-    def log_message(self, fmt, *args):
-        print(f"{self.address_string()} - {fmt % args}")
-
-    def send_page(self, body, status=200, headers=None):
-        self.send_response(status)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "same-origin")
-        if headers:
-            for name, value in headers:
-                self.send_header(name, value)
-        self.end_headers()
-        self.wfile.write(body.encode("utf-8"))
-
-    def read_form(self):
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            return None
-        if size < 0 or size > 10000:
-            return None
-        raw = self.rfile.read(size).decode("utf-8", "replace")
-        return parse_qs(raw, keep_blank_values=True)
-
-    def session(self):
-        jar = cookies.SimpleCookie(self.headers.get("Cookie", ""))
-        morsel = jar.get("sd_session")
-        token = morsel.value if morsel else ""
-        session = SESSIONS.get(token)
-        if session and session["expires"] > datetime.now(timezone.utc):
-            return token, session
-        if session:
-            SESSIONS.pop(token, None)
-        return None, None
-
-    def login_page(self, error=""):
-        error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
-        content = f"""<main class="wrap"><section class="card login-card">
+def login_page(error=""):
+    error_html = f'<p class="error">{html.escape(error)}</p>' if error else ""
+    return page(
+        "Admin Login",
+        f"""<main class="wrap"><section class="card login-card">
           <div class="eyebrow">Admin portal</div><h1>Welcome back</h1>
           <p class="sub">Piyush Sir ke attendance dashboard mein login karein.</p>
           {error_html}
@@ -187,52 +173,63 @@ class AttendanceHandler(BaseHTTPRequestHandler):
             <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
             <button class="full" type="submit">Login to attendance</button>
           </form>
-          <p class="help">Admin password server par environment variable ke roop mein set hona chahiye.</p>
-        </section></main>"""
-        self.send_page(page("Admin Login", content))
+          <p class="help">Admin password server par private environment setting mein rakha jata hai.</p>
+        </section></main>""",
+    )
 
-    def dashboard(self, selected_date, token, session, notice=""):
-        records = {}
-        with sqlite3.connect(DB_PATH) as db:
-            records.update(db.execute(
-                "SELECT student, status FROM attendance WHERE attendance_date = ?",
-                (selected_date,),
-            ).fetchall())
-        present_count = sum(records.get(student) == "present" for student in STUDENTS)
-        absent_count = sum(records.get(student) == "absent" for student in STUDENTS)
-        not_marked_count = len(STUDENTS) - present_count - absent_count
-        rows = []
-        for student in STUDENTS:
-            status = records.get(student)
-            label = {"present": "Present", "absent": "Absent"}.get(status, "Not marked")
-            badge = status or "unset"
-            mark_buttons = []
-            for value, button_label, color in (
-                ("present", "Present", "mark-present"),
-                ("absent", "Absent", "mark-absent"),
-            ):
-                current = " is-current" if status == value else ""
-                mark_buttons.append(f"""<form method="post" action="/attendance" class="mark-form">
-                  <input type="hidden" name="csrf" value="{html.escape(session['csrf'])}">
-                  <input type="hidden" name="date" value="{html.escape(selected_date)}">
-                  <input type="hidden" name="student" value="{html.escape(student)}">
-                  <input type="hidden" name="status" value="{value}">
-                  <button class="mark-button {color}{current}" type="submit">{button_label}</button>
-                </form>""")
-            rows.append(f"""<tr><td><div class="student-cell">
-              <span class="student-avatar">{html.escape(student[0])}</span>
-              <span class="name">{html.escape(student)}</span></div></td>
-              <td><span class="badge {badge}">{label}</span></td>
-              <td><div class="actions">{''.join(mark_buttons)}</div></td></tr>""")
-        message = '<p class="error" style="color:#16734c;background:#e9f8f0">' + html.escape(notice) + '</p>' if notice else ""
-        content = f"""<main class="wrap">
+
+def dashboard(selected_date, csrf_token, notice=""):
+    with sqlite3.connect(DB_PATH) as db:
+        records = dict(db.execute(
+            "SELECT student, status FROM attendance WHERE attendance_date = ?",
+            (selected_date,),
+        ).fetchall())
+    present_count = sum(records.get(student) == "present" for student in STUDENTS)
+    absent_count = sum(records.get(student) == "absent" for student in STUDENTS)
+    not_marked_count = len(STUDENTS) - present_count - absent_count
+    rows = []
+    for student in STUDENTS:
+        status = records.get(student)
+        label = {"present": "Present", "absent": "Absent"}.get(status, "Not marked")
+        badge = status or "unset"
+        mark_buttons = []
+        for value, button_label, color in (
+            ("present", "Present", "mark-present"),
+            ("absent", "Absent", "mark-absent"),
+        ):
+            current = " is-current" if status == value else ""
+            mark_buttons.append(f"""<form method="post" action="/attendance" class="mark-form">
+              <input type="hidden" name="csrf" value="{html.escape(csrf_token)}">
+              <input type="hidden" name="date" value="{html.escape(selected_date)}">
+              <input type="hidden" name="student" value="{html.escape(student)}">
+              <input type="hidden" name="status" value="{value}">
+              <button class="mark-button {color}{current}" type="submit">{button_label}</button>
+            </form>""")
+        rows.append(f"""<tr><td><div class="student-cell">
+          <span class="student-avatar">{html.escape(student[0])}</span>
+          <span class="name">{html.escape(student)}</span></div></td>
+          <td><span class="badge {badge}">{label}</span></td>
+          <td><div class="actions">{''.join(mark_buttons)}</div></td></tr>""")
+    message = (
+        '<p class="error" style="color:#16734c;background:#e9f8f0">'
+        + html.escape(notice)
+        + "</p>"
+        if notice
+        else ""
+    )
+    return page(
+        "Attendance",
+        f"""<main class="wrap">
           <div class="headrow"><div><div class="eyebrow">Attendance management</div>
             <h1>Daily attendance</h1><p class="sub">Students ki rozana attendance yahan mark karein.</p>
           </div><span class="teacher">Class teacher · Piyush Sir</span></div>
           <div class="toolbar"><form method="get" action="/" class="toolbar">
             <div><label for="date">Attendance date</label><input id="date" name="date" type="date" value="{html.escape(selected_date)}" required></div>
             <button type="submit">View date</button>
-          </form><form method="post" action="/logout"><input type="hidden" name="csrf" value="{html.escape(session['csrf'])}"><button type="submit" class="logout">Logout</button></form></div>
+          </form><form method="post" action="/logout">
+            <input type="hidden" name="csrf" value="{html.escape(csrf_token)}">
+            <button type="submit" class="logout">Logout</button>
+          </form></div>
           {message}
           <section class="stats">
             <div class="card stat"><span>Present</span><strong>{present_count}</strong></div>
@@ -243,110 +240,209 @@ class AttendanceHandler(BaseHTTPRequestHandler):
             <table><thead><tr><th>Student</th><th>Status</th><th>Update attendance</th></tr></thead>
             <tbody>{''.join(rows)}</tbody></table>
           </section>
-        </main>"""
-        self.send_page(page("Attendance", content))
+        </main>""",
+    )
 
-    def do_GET(self):
-        path = urlparse(self.path)
-        if path.path == "/static/siksha-dham-banner.png":
-            image_path = Path(__file__).parent / "static" / "siksha-dham-banner.png"
-            try:
-                image = image_path.read_bytes()
-            except OSError:
-                self.send_page(page("Banner unavailable", '<main class="wrap"><h1>Institute banner unavailable</h1></main>'), 500)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "image/png")
-            self.send_header("Cache-Control", "public, max-age=86400")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(image)
-            return
-        if path.path != "/":
-            self.send_page(page("Not found", '<main class="wrap"><h1>Page not found</h1></main>'), 404)
-            return
-        token, session = self.session()
+
+def session_token_hash(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def get_session(environ):
+    jar = cookies.SimpleCookie(environ.get("HTTP_COOKIE", ""))
+    morsel = jar.get("sd_session")
+    if not morsel:
+        return None, None
+    token = morsel.value
+    token_hash = session_token_hash(token)
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute(
+            "SELECT csrf_token, expires_at FROM sessions WHERE token_hash = ?",
+            (token_hash,),
+        ).fetchone()
+        if not row:
+            return None, None
+        if datetime.fromisoformat(row[1]) <= datetime.now(timezone.utc):
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+            return None, None
+    return token, {"csrf": row[0]}
+
+
+def create_session():
+    token = secrets.token_urlsafe(32)
+    csrf_token = secrets.token_urlsafe(32)
+    expires_at = (datetime.now(timezone.utc) + SESSION_TTL).isoformat()
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("DELETE FROM sessions WHERE expires_at <= ?", (datetime.now(timezone.utc).isoformat(),))
+        db.execute(
+            "INSERT INTO sessions (token_hash, csrf_token, expires_at) VALUES (?, ?, ?)",
+            (session_token_hash(token), csrf_token, expires_at),
+        )
+    return token, csrf_token
+
+
+def respond(start_response, status, body=b"", content_type="text/html; charset=utf-8", headers=()):
+    body_bytes = body if isinstance(body, bytes) else body.encode("utf-8")
+    response_headers = [
+        ("Content-Type", content_type),
+        ("Cache-Control", "no-store"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "DENY"),
+        ("Referrer-Policy", "same-origin"),
+    ]
+    response_headers.extend(headers)
+    start_response(f"{status} {STATUS_TEXT[status]}", response_headers)
+    return [body_bytes]
+
+
+def parse_form(environ):
+    try:
+        size = int(environ.get("CONTENT_LENGTH") or "0")
+    except ValueError:
+        return None
+    if size < 0 or size > 10000:
+        return None
+    raw = environ["wsgi.input"].read(size).decode("utf-8", "replace")
+    return parse_qs(raw, keep_blank_values=True)
+
+
+def first(form, key):
+    return form.get(key, [""])[0]
+
+
+def application(environ, start_response):
+    method = environ.get("REQUEST_METHOD", "GET").upper()
+    path = environ.get("PATH_INFO", "/")
+
+    if method == "GET" and path == "/static/siksha-dham-banner.png":
+        image_path = Path(__file__).parent / "static" / "siksha-dham-banner.png"
+        try:
+            image = image_path.read_bytes()
+        except OSError:
+            return respond(start_response, 500, page(
+                "Banner unavailable",
+                '<main class="wrap"><h1>Institute banner unavailable</h1></main>',
+            ))
+        return respond(
+            start_response,
+            200,
+            image,
+            "image/png",
+            (("Cache-Control", "public, max-age=86400"),),
+        )
+
+    if len(ADMIN_PASSWORD) < 12:
+        return respond(start_response, 503, page(
+            "Setup required",
+            '<main class="wrap"><h1>Admin password setup required</h1></main>',
+        ))
+
+    if method not in ("GET", "POST"):
+        return respond(start_response, 405, page(
+            "Method not allowed",
+            '<main class="wrap"><h1>Method not allowed</h1></main>',
+        ), headers=(("Allow", "GET, POST"),))
+
+    if method == "GET":
+        if path != "/":
+            return respond(start_response, 404, page(
+                "Not found",
+                '<main class="wrap"><h1>Page not found</h1></main>',
+            ))
+        _, session = get_session(environ)
         if not session:
-            self.login_page()
-            return
-        selected_date = parse_qs(path.query).get("date", [date.today().isoformat()])[0]
+            return respond(start_response, 200, login_page())
+        query = parse_qs(environ.get("QUERY_STRING", ""))
+        selected_date = query.get("date", [today_in_india()])[0]
         if not valid_date(selected_date):
-            selected_date = date.today().isoformat()
-        notice = "Attendance save ho gayi." if parse_qs(path.query).get("saved") == ["1"] else ""
-        self.dashboard(selected_date, token, session, notice)
+            selected_date = today_in_india()
+        notice = "Attendance save ho gayi." if query.get("saved") == ["1"] else ""
+        return respond(start_response, 200, dashboard(selected_date, session["csrf"], notice))
 
-    def do_POST(self):
-        path = urlparse(self.path).path
-        form = self.read_form()
-        if form is None:
-            self.send_page(page("Bad request", '<main class="wrap"><h1>Invalid request</h1></main>'), 400)
-            return
-        if path == "/login":
-            provided = form.get("password", [""])[0].encode()
-            expected = ADMIN_PASSWORD.encode()
-            if not hmac.compare_digest(provided, expected):
-                self.login_page("Password galat hai. Dobara koshish karein.")
-                return
-            token = secrets.token_urlsafe(32)
-            SESSIONS[token] = {
-                "csrf": secrets.token_urlsafe(32),
-                "expires": datetime.now(timezone.utc) + SESSION_TTL,
-            }
-            self.send_response(303)
-            self.send_header("Location", "/")
-            self.send_header("Cache-Control", "no-store")
-            secure = "; Secure" if os.environ.get("COOKIE_SECURE") == "1" else ""
-            self.send_header("Set-Cookie", f"sd_session={token}; HttpOnly; SameSite=Strict; Path=/{secure}")
-            self.end_headers()
-            return
-        token, session = self.session()
-        if not session:
-            self.send_page(page("Session expired", '<main class="wrap"><h1>Please log in again</h1><a href="/">Go to login</a></main>'), 401)
-            return
-        csrf = form.get("csrf", [""])[0]
-        if not hmac.compare_digest(csrf, session["csrf"]):
-            self.send_page(page("Invalid request", '<main class="wrap"><h1>Request could not be verified</h1></main>'), 403)
-            return
-        if path == "/logout":
-            SESSIONS.pop(token, None)
-            self.send_response(303)
-            self.send_header("Location", "/")
-            self.send_header("Set-Cookie", "sd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
-            self.end_headers()
-            return
-        if path != "/attendance":
-            self.send_page(page("Not found", '<main class="wrap"><h1>Page not found</h1></main>'), 404)
-            return
-        selected_date = form.get("date", [""])[0]
-        student = form.get("student", [""])[0]
-        status = form.get("status", [""])[0]
-        if not valid_date(selected_date) or student not in STUDENTS or status not in ("present", "absent"):
-            self.send_page(page("Invalid attendance", '<main class="wrap"><h1>Attendance details are invalid</h1></main>'), 400)
-            return
+    form = parse_form(environ)
+    if form is None:
+        return respond(start_response, 400, page(
+            "Bad request",
+            '<main class="wrap"><h1>Invalid request</h1></main>',
+        ))
+
+    if path == "/login":
+        provided = first(form, "password").encode("utf-8")
+        expected = ADMIN_PASSWORD.encode("utf-8")
+        if not hmac.compare_digest(provided, expected):
+            return respond(start_response, 200, login_page("Password galat hai. Dobara koshish karein."))
+        token, _ = create_session()
+        secure = "; Secure" if os.environ.get("COOKIE_SECURE") == "1" else ""
+        return respond(
+            start_response,
+            303,
+            headers=(
+                ("Location", "/"),
+                ("Set-Cookie", f"sd_session={token}; HttpOnly; SameSite=Strict; Path=/{secure}"),
+            ),
+        )
+
+    token, session = get_session(environ)
+    if not session:
+        return respond(start_response, 401, page(
+            "Session expired",
+            '<main class="wrap"><h1>Please log in again</h1><a href="/">Go to login</a></main>',
+        ))
+    if not hmac.compare_digest(first(form, "csrf"), session["csrf"]):
+        return respond(start_response, 403, page(
+            "Invalid request",
+            '<main class="wrap"><h1>Request could not be verified</h1></main>',
+        ))
+    if path == "/logout":
         with sqlite3.connect(DB_PATH) as db:
-            db.execute(
-                """INSERT INTO attendance (attendance_date, student, status) VALUES (?, ?, ?)
-                   ON CONFLICT(attendance_date, student) DO UPDATE SET status = excluded.status""",
-                (selected_date, student, status),
-            )
-        self.send_response(303)
-        self.send_header("Location", f"/?date={selected_date}&saved=1")
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (session_token_hash(token),))
+        secure = "; Secure" if os.environ.get("COOKIE_SECURE") == "1" else ""
+        return respond(
+            start_response,
+            303,
+            headers=(
+                ("Location", "/"),
+                ("Set-Cookie", f"sd_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}"),
+            ),
+        )
+    if path != "/attendance":
+        return respond(start_response, 404, page(
+            "Not found",
+            '<main class="wrap"><h1>Page not found</h1></main>',
+        ))
+
+    selected_date = first(form, "date")
+    student = first(form, "student")
+    status = first(form, "status")
+    if not valid_date(selected_date) or student not in STUDENTS or status not in ("present", "absent"):
+        return respond(start_response, 400, page(
+            "Invalid attendance",
+            '<main class="wrap"><h1>Attendance details are invalid</h1></main>',
+        ))
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute(
+            """INSERT INTO attendance (attendance_date, student, status) VALUES (?, ?, ?)
+               ON CONFLICT(attendance_date, student) DO UPDATE SET status = excluded.status""",
+            (selected_date, student, status),
+        )
+    return respond(
+        start_response,
+        303,
+        headers=(("Location", f"/?date={selected_date}&saved=1"),),
+    )
 
 
 def main():
     if len(ADMIN_PASSWORD) < 12:
         raise SystemExit("Set ADMIN_PASSWORD to a password at least 12 characters long.")
     initialize_db()
-    server = HTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8000"))), AttendanceHandler)
-    print(f"Attendance app is listening on port {server.server_port}")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
+    port = int(os.environ.get("PORT", "8000"))
+    with make_server("0.0.0.0", port, application) as server:
+        print(f"Attendance app is listening on port {port}")
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":
